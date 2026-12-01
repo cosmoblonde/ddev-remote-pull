@@ -232,12 +232,29 @@ remote() {
   ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "$@"
 }
 
+# Optional argument: text added inside the parentheses.
 describe_source() {
   local where="$SSH_TARGET"
   [ -n "$SSH_PORT" ] && where="$where:$SSH_PORT"
   printf '%s (%s' "$SOURCE" "$where"
   [ -n "$REMOTE_DB" ] && printf ', database %s' "$REMOTE_DB"
-  printf ')'
+  printf '%s)' "${1:-}"
+}
+
+# Text of "info" that ddev pull puts into its question "You're about to delete the current database and files ...".
+# rsync never deletes local files unless files_delete is set, so the files part says what really happens.
+describe_pull() {
+  local files=''
+  if [ -n "$FILES" ]; then
+    if is_yes "$DRY_RUN"; then
+      files='; files: dry run, nothing is changed'
+    elif is_yes "$FILES_DELETE"; then
+      files='; files: added and updated, local files gone on the server are deleted'
+    else
+      files='; files: only added and updated, no local file is deleted'
+    fi
+  fi
+  describe_source "$files"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -527,7 +544,7 @@ load_config
 load_source
 
 case "$ACTION" in
-  info)   describe_source; echo ;;
+  info)   describe_pull; echo ;;
   auth)
     remote true || die "ssh to $SSH_TARGET failed without a prompt. Check with \"ddev remote-pull check $SOURCE\"; a key with passphrase has to be in the ssh-agent (ssh-add)."
     ;;

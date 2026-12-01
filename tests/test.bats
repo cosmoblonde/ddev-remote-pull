@@ -207,6 +207,15 @@ teardown() {
   assert_output --regexp "cache_pages +structure only"
   assert_output --partial "note: empty_tables entry 'not_there_*' matches no table on live"
   refute_output --regexp "keep +structure only"
+
+  # info is the text in the question of ddev pull: it says whether local files are deleted
+  run .ddev/remote-pull/remote-pull info live
+  assert_success
+  assert_output --partial "database db; files: only added and updated, no local file is deleted)"
+  run env FILES_DELETE=1 .ddev/remote-pull/remote-pull info live
+  assert_output --partial "local files gone on the server are deleted)"
+  run env DRY_RUN=1 .ddev/remote-pull/remote-pull info live
+  assert_output --partial "files: dry run, nothing is changed)"
 }
 
 @test "pull database and files" {
