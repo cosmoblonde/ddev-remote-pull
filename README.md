@@ -199,14 +199,16 @@ they end up neither in git nor in a Mutagen sync.
 
 `.ddev/providers/<source>.yaml` runs `.ddev/remote-pull/remote-pull <action> <source>` on the host:
 
-1. `auth`: ssh login without prompt.
-2. `db`: read the tables from `information_schema`, `mysqldump` with rows (except `empty_tables`), `mysqldump
+1. `info`: the text inside the question of `ddev pull` ("You're about to delete the current database and files
+   ..."): source, database and what happens to local files. Without `files_delete` no local file is deleted.
+2. `auth`: ssh login without prompt.
+3. `db`: read the tables from `information_schema`, `mysqldump` with rows (except `empty_tables`), `mysqldump
    --no-data` for the rest, `gzip` on the server. The dump goes to `dump_dir` as `.part` and is renamed only when it
    is a valid gzip file and every `mysqldump` pass finished (`-- Dump completed`). `.ddev/.downloads/db.sql.gz`
    becomes a symlink to it.
-3. `import`: back up the local database with `ddev export-db`, then `ddev import-db`. `ddev pull` runs the
+4. `import`: back up the local database with `ddev export-db`, then `ddev import-db`. `ddev pull` runs the
    `pre-import-db` and `post-import-db` hooks around this step, the nested import skips its own.
-4. `files`: `rsync` of every folder in `files`.
+5. `files`: `rsync` of every folder in `files`.
 
 Runs with bash 3.2 (macOS) and newer.
 
