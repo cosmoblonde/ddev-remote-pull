@@ -246,7 +246,7 @@ EOF
   assert_equal "$(grep -c hook .ddev/hook.log)" "1"
 
   # dump and backup outside the project
-  run bash -c "ls ${DUMPS}/live--*.sql.gz ${DUMPS}/local--*.sql.gz"
+  run bash -c "ls ${DUMPS}/live--*.sql.gz ${DUMPS}/local--db--*.sql.gz"
   assert_success
 
   # files: excluded folders stay on the server
@@ -294,4 +294,39 @@ EOF
   assert_success
   assert_file_exist public/fileadmin/image.txt
   assert_file_not_exist public/fileadmin/local-only.txt
+}
+
+@test "pull into another local database" {
+  set -eu -o pipefail
+  run ddev add-on get "${DIR}"
+  assert_success
+  export PATH="${DIR}/tests/testdata/bin:${PATH}"
+  write_config
+  fill_database
+  printf '[live]\nlocal_db = second\n' > .ddev/remote-pull/config.local
+
+  run .ddev/remote-pull/remote-pull info live
+  assert_success
+  assert_output --partial "database db into local database second"
+
+  # the first pull creates the database, there is nothing to back up yet
+  run ddev pull live -y --skip-files
+  assert_success
+  assert_output --partial "no backup: the local database second does not exist yet"
+  assert_equal "$(rows second.keep)" "2"
+  assert_equal "$(rows second.sys_log)" "0"
+  # the default database stays as it was
+  assert_equal "$(rows db.sys_log)" "2"
+
+  # the second pull backs up the target database
+  run ddev pull live -y --skip-files
+  assert_success
+  assert_output --partial "Backing up the local database second"
+  run bash -c "ls ${DUMPS}/local--second--*.sql.gz"
+  assert_success
+
+  printf '[live]\nlocal_db = second; drop\n' > .ddev/remote-pull/config.local
+  run ddev remote-pull check live
+  assert_failure
+  assert_output --partial "invalid local_db in [live]"
 }
