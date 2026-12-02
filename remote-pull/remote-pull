@@ -25,7 +25,7 @@ PROJECT_NAME="${DDEV_SITENAME:-$(basename "$PROJECT_ROOT")}"
 DOWNLOAD_DIR="$PROJECT_ROOT/.ddev/.downloads"
 
 # settings that "--environment=NAME=value" of ddev pull may override for one run
-OVERRIDABLE="EMPTY_TABLES WITH_DATA ALL_DATA BACKUP DRY_RUN FILES_DELETE"
+OVERRIDABLE="EMPTY_TABLES WITH_DATA ALL_DATA BACKUP DRY_RUN FILES_DELETE SCHEMA_UPDATE"
 
 die() {
   echo "remote-pull: $*" >&2
@@ -51,7 +51,7 @@ step_done() {
 # ---------------------------------------------------------------------------------------------------------------------
 
 # Settings of a source, from its section or the defaults before the first section
-SOURCE_KEYS="ssh port ssh_key db local_db mysql_defaults root files files_exclude empty_tables with_data dump_options backup files_delete"
+SOURCE_KEYS="ssh port ssh_key db local_db mysql_defaults root files files_exclude empty_tables with_data dump_options backup files_delete schema_update"
 # settings only allowed before the first section
 DEFAULT_KEYS="dump_dir"
 
@@ -195,6 +195,12 @@ load_source() {
   WITH_DATA="$(setting with_data WITH_DATA)"
   BACKUP="$(setting backup BACKUP 1)"
   FILES_DELETE="$(setting files_delete FILES_DELETE 0)"
+  # TYPO3 schema update types after the import: empty or 0 is off, 1 means safe
+  SCHEMA_UPDATE="$(setting schema_update SCHEMA_UPDATE)"
+  case "$SCHEMA_UPDATE" in
+    0|n|N|no|NO|false|FALSE) SCHEMA_UPDATE="" ;;
+    *) is_yes "$SCHEMA_UPDATE" && SCHEMA_UPDATE=safe ;;
+  esac
 
   [ -n "$SSH_TARGET" ] || die "ssh is not set in [$SOURCE] (user@host or a Host of ~/.ssh/config)"
   case "$SSH_TARGET" in
@@ -210,6 +216,10 @@ load_source() {
   # dump_options go into the remote command line unquoted: options only, no shell syntax
   case "$DUMP_OPTIONS" in
     *[!A-Za-z0-9_=,.\ -]*) die "invalid dump_options in [$SOURCE]: $DUMP_OPTIONS" ;;
+  esac
+  # schema_update goes into the command line of the web container: update types like safe or *.add,*.change
+  case "$SCHEMA_UPDATE" in
+    *[!A-Za-z0-9.*,]*) die "invalid schema_update in [$SOURCE]: $SCHEMA_UPDATE (e.g. safe or *.add)" ;;
   esac
 
   case "$SSH_KEY_USED" in "~/"*) SSH_KEY_USED="$HOME/${SSH_KEY_USED#\~/}" ;; esac
@@ -249,7 +259,14 @@ describe_source() {
 # Text of "info" that ddev pull puts into its question "You're about to delete the current database and files ...".
 # rsync never deletes local files unless files_delete is set, so the files part says what really happens.
 describe_pull() {
-  local files=''
+  local files='' schema=''
+  if [ -n "$REMOTE_DB" ] && [ -n "$SCHEMA_UPDATE" ]; then
+    if [ "$LOCAL_DB" = db ]; then
+      schema="; then typo3 database:updateschema $SCHEMA_UPDATE"
+    else
+      schema="; no schema update in $LOCAL_DB"
+    fi
+  fi
   if [ -n "$FILES" ]; then
     if is_yes "$DRY_RUN"; then
       files='; files: dry run, nothing is changed'
@@ -259,7 +276,7 @@ describe_pull() {
       files='; files: only added and updated, no local file is deleted'
     fi
   fi
-  describe_source "$files"
+  describe_source "$schema$files"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -407,7 +424,7 @@ local_db_exists() {
 }
 
 action_import() {
-  local file stamp backup
+  local file stamp backup=''
   file="$DOWNLOAD_DIR/db.sql.gz"
   [ -L "$file" ] && file="$(readlink "$file")"
   [ -f "$file" ] || die "no dump to import: $DOWNLOAD_DIR/db.sql.gz"
@@ -430,6 +447,29 @@ action_import() {
   step "Importing $file into $LOCAL_DB (drops the local database first) ..."
   ddev import-db --database="$LOCAL_DB" --skip-hooks --no-progress --file="$file" || die "the import failed"
   step_done
+
+  schema_update "$backup"
+}
+
+# TYPO3: adds what the code expects and the dump lacks (database:updateschema of helhum/typo3-console).
+# Optional argument: the backup made before the import, named in the warning.
+# A failure only warns: the import is done, and ddev pull goes on with the files.
+schema_update() {
+  [ -n "$SCHEMA_UPDATE" ] || return 0
+  if [ "$LOCAL_DB" != db ]; then
+    echo "    no schema update: TYPO3 uses the database db, this source imports into $LOCAL_DB"
+    return 0
+  fi
+  step "Updating the database schema ($SCHEMA_UPDATE) ..."
+  # quoted for the shell of the web container, so * is not expanded there
+  if ddev exec "typo3 database:updateschema '$SCHEMA_UPDATE' --verbose"; then
+    step_done
+  else
+    echo "WARNING: the schema update failed. The database was imported, the schema is as on $SOURCE." >&2
+    [ -n "${1:-}" ] && echo "         Backup from before the import: $1" >&2
+    echo "         Run it yourself: ddev exec typo3 database:updateschema \"$SCHEMA_UPDATE\"" >&2
+  fi
+  return 0
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -485,6 +525,7 @@ action_check() {
   echo "Source $(describe_source)"
   [ -n "$SSH_KEY_USED" ] && echo "  key:   $SSH_KEY_USED" || echo "  key:   from ssh-agent or ~/.ssh/config"
   [ -n "$REMOTE_DB" ] && echo "  local: database $LOCAL_DB"
+  [ -n "$REMOTE_DB" ] && [ -n "$SCHEMA_UPDATE" ] && [ "$LOCAL_DB" = db ] && echo "  then:  typo3 database:updateschema $SCHEMA_UPDATE"
 
   if remote true; then
     echo "  [OK]   ssh login"
@@ -522,6 +563,15 @@ action_check() {
     done
   else
     echo "  [--]   no files, file pull not configured"
+  fi
+
+  if [ -n "$REMOTE_DB" ] && [ -n "$SCHEMA_UPDATE" ] && [ "$LOCAL_DB" = db ]; then
+    if ddev exec "typo3 help database:updateschema" >/dev/null 2>&1; then
+      echo "  [OK]   typo3 database:updateschema in the web container"
+    else
+      echo "  [FAIL] typo3 database:updateschema not found in the web container (needs helhum/typo3-console)"
+      ok=1
+    fi
   fi
   return $ok
 }
