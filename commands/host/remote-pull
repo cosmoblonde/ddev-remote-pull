@@ -33,6 +33,8 @@ One run only, with --environment="NAME=value,NAME=value":
   BACKUP=0                       no backup of the local database
   DRY_RUN=1                      files: show what rsync would change, change nothing
   FILES_DELETE=1                 files: remove local files that are gone on the server
+  SCHEMA_UPDATE=0                TYPO3: no schema update after the import
+  SCHEMA_UPDATE=<types>          TYPO3: database:updateschema with these types, e.g. safe or *.add
 
 Settings: .ddev/remote-pull/config and config.local, one [section] per source
 EOF

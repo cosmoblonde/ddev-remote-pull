@@ -330,3 +330,73 @@ EOF
   assert_failure
   assert_output --partial "invalid local_db in [live]"
 }
+
+@test "schema update after the import" {
+  set -eu -o pipefail
+  run ddev add-on get "${DIR}"
+  assert_success
+  export PATH="${DIR}/tests/testdata/bin:${PATH}"
+  write_config
+  fill_database
+  # stand-in for typo3 of helhum/typo3-console in the web container: logs its arguments, fails on demand
+  mkdir -p vendor/bin
+  cat > vendor/bin/typo3 <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = help ] && exit 0
+echo "typo3 $*" >> /var/www/html/typo3.log
+echo "The following database schema updates were performed:"
+[ ! -f /var/www/html/typo3.fail ]
+STUB
+  chmod +x vendor/bin/typo3
+  # a file that *.add would match if the shell of the web container expanded it
+  touch a.add
+
+  # off by default
+  run ddev pull live -y --skip-files --environment="BACKUP=0"
+  assert_success
+  refute_output --partial "Updating the database schema"
+  assert_file_not_exist typo3.log
+
+  printf '[live]\nschema_update = 1\n' > .ddev/remote-pull/config.local
+  run .ddev/remote-pull/remote-pull info live
+  assert_output --partial "database db; then typo3 database:updateschema safe; files:"
+  run ddev remote-pull check live
+  assert_success
+  assert_output --partial "[OK]   typo3 database:updateschema in the web container"
+
+  run ddev pull live -y --skip-files --environment="BACKUP=0"
+  assert_success
+  assert_output --partial "Updating the database schema (safe)"
+  assert_output --partial "schema updates were performed"
+  assert_equal "$(cat typo3.log)" "typo3 database:updateschema safe --verbose"
+
+  # one run: off, or other types, passed on unexpanded
+  run ddev pull live -y --skip-files --environment="BACKUP=0,SCHEMA_UPDATE=0"
+  assert_success
+  refute_output --partial "Updating the database schema"
+  run ddev pull live -y --skip-files --environment="BACKUP=0,SCHEMA_UPDATE=*.add"
+  assert_success
+  assert_equal "$(tail -1 typo3.log)" "typo3 database:updateschema *.add --verbose"
+
+  # a failure only warns, the pull goes on
+  touch typo3.fail
+  run ddev pull live -y
+  assert_success
+  assert_output --partial "WARNING: the schema update failed"
+  assert_output --partial "Backup from before the import: ${DUMPS}/local--db--"
+  assert_file_exist public/fileadmin/image.txt
+  rm typo3.fail
+
+  # another local database: skipped
+  printf '[live]\nschema_update = safe\nlocal_db = second\n' > .ddev/remote-pull/config.local
+  run ddev pull live -y --skip-files
+  assert_success
+  assert_output --partial "no schema update: TYPO3 uses the database db"
+  assert_equal "$(wc -l < typo3.log | tr -d ' ')" "3"
+
+  # the value ends up in a command line
+  printf '[live]\nschema_update = safe; rm -rf /\n' > .ddev/remote-pull/config.local
+  run ddev remote-pull check live
+  assert_failure
+  assert_output --partial "invalid schema_update in [live]"
+}

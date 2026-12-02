@@ -94,6 +94,7 @@ unnoticed.
 | `files` | folders relative to the project root, the same on the server and locally |
 | `files_exclude` | rsync exclude patterns |
 | `files_delete` | `1` removes local files that are gone on the server, default `0` |
+| `schema_update` | TYPO3: schema update types after the import, e.g. `safe`; empty (default) is off, see [After the import](#after-the-import) |
 | `dump_dir` | defaults only: dumps and backups, default `~/ddev-remote-pull/<project>`; nothing is deleted automatically |
 
 Personal settings go to `.ddev/remote-pull/config.local`: same format, ignored by git, read after `config` and so
@@ -143,6 +144,8 @@ entries are separated by spaces:
 | `BACKUP=0` | no backup of the local database |
 | `DRY_RUN=1` | files: show what rsync would change, change nothing |
 | `FILES_DELETE=1` | files: remove local files that are gone on the server |
+| `SCHEMA_UPDATE=0` | TYPO3: no schema update after the import |
+| `SCHEMA_UPDATE=<types>` | TYPO3: schema update with these types, e.g. `safe` or `*.add` |
 
 ```bash
 ddev pull live --skip-files --environment="WITH_DATA=sys_history"
@@ -196,6 +199,26 @@ hooks:
 
 Do not search and replace the dump: that changes content as well.
 
+### TYPO3: schema update
+
+The code is often newer than the server: a local branch brings new fields or tables. With `schema_update` the
+import runs `typo3 database:updateschema` in the web container right after the dump is in:
+
+```ini
+# defaults or a section
+schema_update = safe
+```
+
+- `safe` (or `1`) adds and changes fields and tables, nothing is dropped. A changed column type can still cut values,
+  e.g. a shorter `varchar`. `*.add` only adds. Any list of update types of the command works.
+- Needs [helhum/typo3-console](https://packagist.org/packages/helhum/typo3-console), the command is not part of the
+  TYPO3 core. `ddev remote-pull check` tests for it.
+- The question of `ddev pull` says that it will run. Not this time: `--environment="SCHEMA_UPDATE=0"`.
+- The statements are shown in the output. If the update fails, there is only a warning: the database is imported,
+  the files are pulled, and the warning says how to run it yourself.
+- Only for `local_db = db`, the database of TYPO3; a source with another `local_db` skips it.
+- It runs before the `post-import-db` hooks of the project.
+
 ## Credentials
 
 - **Database:** `mysql` and `mysqldump` run on the server and read the credentials there, from `~/.my.cnf` of the
@@ -222,7 +245,7 @@ they end up neither in git nor in a Mutagen sync.
    becomes a symlink to it.
 4. `import`: back up the local database (`local_db`, default `db`) with `ddev export-db`, then `ddev import-db` into
    it. `ddev pull` runs the `pre-import-db` and `post-import-db` hooks around this step, the nested import skips its
-   own.
+   own. With `schema_update`: `typo3 database:updateschema` afterwards.
 5. `files`: `rsync` of every folder in `files`.
 
 Runs with bash 3.2 (macOS) and newer.

@@ -39,6 +39,11 @@
 # Back up the local database before the import: 1 or 0. One run: --environment="BACKUP=0"
 ;backup = 1
 
+# TYPO3 only: database:updateschema after the import, for fields and tables the code has and the dump lacks.
+# Needs helhum/typo3-console. Empty or 0: off. 1 means safe (add and change, no drop; a changed column type can cut
+# values). *.add only adds. Only for local_db = db. A failure only warns. One run: --environment="SCHEMA_UPDATE=0"
+;schema_update = safe
+
 # Additional mysqldump options, e.g. --routines (needs the right privileges on the server)
 ;dump_options =
 
