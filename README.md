@@ -84,6 +84,7 @@ unnoticed.
 | `port` | ssh port, empty for the default or `~/.ssh/config` |
 | `ssh_key` | private key; empty: ssh-agent and `~/.ssh/config` decide |
 | `db` | database on the server |
+| `local_db` | local database to import into, default `db`; created on the first pull |
 | `mysql_defaults` | option file with the credentials on the server, default `~/.my.cnf` there |
 | `root` | project root on the server, base of `files` |
 | `empty_tables` | tables pulled as structure only, `*` matches any characters |
@@ -107,6 +108,19 @@ Your own key can also go to `REMOTE_PULL_SSH_KEY` in your shell profile, which b
 
 More sources: add a section, e.g. `[prod]`, copy `.ddev/providers/live.yaml` to `prod.yaml`, replace `live` by
 `prod` and remove the `#ddev-generated` line. Every section needs a provider of the same name.
+
+A project with a second database pulls it as a source of its own, with `local_db` as the local target and without
+files, plus a provider `live_crm.yaml` made as above:
+
+```ini
+[live_crm]
+ssh = deploy@live.example.com
+db = crm_live
+local_db = crm
+files =
+```
+
+`ddev pull live` then fills `db`, `ddev pull live_crm` fills `crm`.
 
 ## Pulling
 
@@ -206,8 +220,9 @@ they end up neither in git nor in a Mutagen sync.
    --no-data` for the rest, `gzip` on the server. The dump goes to `dump_dir` as `.part` and is renamed only when it
    is a valid gzip file and every `mysqldump` pass finished (`-- Dump completed`). `.ddev/.downloads/db.sql.gz`
    becomes a symlink to it.
-4. `import`: back up the local database with `ddev export-db`, then `ddev import-db`. `ddev pull` runs the
-   `pre-import-db` and `post-import-db` hooks around this step, the nested import skips its own.
+4. `import`: back up the local database (`local_db`, default `db`) with `ddev export-db`, then `ddev import-db` into
+   it. `ddev pull` runs the `pre-import-db` and `post-import-db` hooks around this step, the nested import skips its
+   own.
 5. `files`: `rsync` of every folder in `files`.
 
 Runs with bash 3.2 (macOS) and newer.

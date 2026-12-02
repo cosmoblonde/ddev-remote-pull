@@ -60,6 +60,9 @@ ssh =
 # or from the option file in mysql_defaults (a path on the server)
 db =
 ;mysql_defaults = ~/live.my.cnf
+# local database to import into, default db. Another one is created on the first pull; for a second database
+# of the project add a section like [live_crm] with its own db and local_db, files = and a provider of that name.
+;local_db = db
 # project root on the server (the release folder or its "current" symlink), base of files
 root =
 

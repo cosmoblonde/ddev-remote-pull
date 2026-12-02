@@ -51,7 +51,7 @@ step_done() {
 # ---------------------------------------------------------------------------------------------------------------------
 
 # Settings of a source, from its section or the defaults before the first section
-SOURCE_KEYS="ssh port ssh_key db mysql_defaults root files files_exclude empty_tables with_data dump_options backup files_delete"
+SOURCE_KEYS="ssh port ssh_key db local_db mysql_defaults root files files_exclude empty_tables with_data dump_options backup files_delete"
 # settings only allowed before the first section
 DEFAULT_KEYS="dump_dir"
 
@@ -183,6 +183,9 @@ load_source() {
   # personal key from the shell profile, beats both config files
   [ -n "${REMOTE_PULL_SSH_KEY:-}" ] && SSH_KEY_USED="$REMOTE_PULL_SSH_KEY"
   REMOTE_DB="$(setting db)"
+  # local target database; ddev's default database is "db"
+  LOCAL_DB="$(setting local_db)"
+  LOCAL_DB="${LOCAL_DB:-db}"
   MYSQL_DEFAULTS="$(setting mysql_defaults)"
   REMOTE_ROOT="$(setting root)"
   FILES="$(setting files)"
@@ -201,6 +204,7 @@ load_source() {
     case "$SSH_PORT" in *[!0-9]*) die "invalid port in [$SOURCE]: $SSH_PORT" ;; esac
   fi
   [ -z "$REMOTE_DB" ] || is_safe_name "$REMOTE_DB" || die "invalid db in [$SOURCE]: $REMOTE_DB"
+  is_safe_name "$LOCAL_DB" || die "invalid local_db in [$SOURCE]: $LOCAL_DB"
   [ -z "$MYSQL_DEFAULTS" ] || is_safe_path "$MYSQL_DEFAULTS" || die "invalid mysql_defaults in [$SOURCE]: $MYSQL_DEFAULTS"
   [ -z "$REMOTE_ROOT" ] || is_safe_path "$REMOTE_ROOT" || die "invalid root in [$SOURCE]: $REMOTE_ROOT"
   # dump_options go into the remote command line unquoted: options only, no shell syntax
@@ -238,6 +242,7 @@ describe_source() {
   [ -n "$SSH_PORT" ] && where="$where:$SSH_PORT"
   printf '%s (%s' "$SOURCE" "$where"
   [ -n "$REMOTE_DB" ] && printf ', database %s' "$REMOTE_DB"
+  [ -n "$REMOTE_DB" ] && [ "$LOCAL_DB" != db ] && printf ' into local database %s' "$LOCAL_DB"
   printf '%s)' "${1:-}"
 }
 
@@ -395,18 +400,26 @@ action_db() {
   ln -sf "$file" "$DOWNLOAD_DIR/db.sql.gz"
 }
 
+# ddev creates "db" itself; another local database exists only after its first import
+local_db_exists() {
+  [ "$LOCAL_DB" = db ] && return 0
+  [ -n "$(ddev mysql -N -B -e "SHOW DATABASES LIKE '$LOCAL_DB'" 2>/dev/null)" ]
+}
+
 action_import() {
   local file stamp backup
   file="$DOWNLOAD_DIR/db.sql.gz"
   [ -L "$file" ] && file="$(readlink "$file")"
   [ -f "$file" ] || die "no dump to import: $DOWNLOAD_DIR/db.sql.gz"
 
-  if is_yes "$BACKUP"; then
+  if is_yes "$BACKUP" && ! local_db_exists; then
+    echo "    no backup: the local database $LOCAL_DB does not exist yet, the import creates it"
+  elif is_yes "$BACKUP"; then
     mkdir -p "$DUMP_DIR" || die "cannot create $DUMP_DIR"
     stamp="$(date +%Y%m%d-%H%M%S)"
-    backup="$DUMP_DIR/local--$stamp.sql.gz"
-    step "Backing up the local database (no progress shown) ..."
-    ddev export-db --gzip --file="$backup" || die "the backup failed, the local database was not changed"
+    backup="$DUMP_DIR/local--$LOCAL_DB--$stamp.sql.gz"
+    step "Backing up the local database $LOCAL_DB (no progress shown) ..."
+    ddev export-db --database="$LOCAL_DB" --gzip --file="$backup" || die "the backup failed, the local database was not changed"
     step_done
     echo "    saved: $backup ($(du -h "$backup" | cut -f1))"
   else
@@ -414,8 +427,8 @@ action_import() {
   fi
 
   # ddev pull runs pre-import-db and post-import-db around this action, so the nested import skips them
-  step "Importing $file (drops the local database first) ..."
-  ddev import-db --skip-hooks --no-progress --file="$file" || die "the import failed"
+  step "Importing $file into $LOCAL_DB (drops the local database first) ..."
+  ddev import-db --database="$LOCAL_DB" --skip-hooks --no-progress --file="$file" || die "the import failed"
   step_done
 }
 
@@ -471,6 +484,7 @@ action_check() {
   local ok=0 path
   echo "Source $(describe_source)"
   [ -n "$SSH_KEY_USED" ] && echo "  key:   $SSH_KEY_USED" || echo "  key:   from ssh-agent or ~/.ssh/config"
+  [ -n "$REMOTE_DB" ] && echo "  local: database $LOCAL_DB"
 
   if remote true; then
     echo "  [OK]   ssh login"
